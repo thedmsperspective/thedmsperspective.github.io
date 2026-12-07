@@ -72,6 +72,7 @@ function charRequest(ch, key, rid, req) {
   const who = String(req.who || ch.name || 'A player').slice(0, 60);
   // magic items to take out of the Magic Items app (it does it, the next time it's open): c/<key>/gone/<id>
   const gone = async (cids, why) => L.cput(key, `gone/${rid}`, { cids: cids.map(String).slice(0, 4), why: String(why).slice(0, 120), who, t: Date.now() });
+  if (req.kind === 'give') { handOver(ch, key, rid, req, who); return; }
   if (req.kind === 'rift') {
     // a Bag of Holding put inside a Portable Hole (or the like). The player wasn't warned: this one is yours to play out.
     const a = String(req.a || 'a Bag of Holding').slice(0, 60), b = String(req.b || 'another extradimensional space').slice(0, 60);
@@ -115,6 +116,33 @@ function charRequest(ch, key, rid, req) {
   });
   hidden.delete(id);
   draw();
+}
+// A player giving an item to another character: handed on at once (no need to ask you), since only this device
+// knows every character's key. The giver's sheet hears it went through; the other sheet takes it in when it's open.
+const handing = new Set();
+const SECS = ['armor', 'weapons', 'treasure', 'gear', 'consumables'];
+async function handOver(ch, key, rid, req, who) {
+  const id = `c:${key.slice(0, 8)}:${rid}`;
+  if (handing.has(id)) return; handing.add(id);
+  try {
+    const it = req.item || {};
+    const item = {
+      name: String(it.name || '').slice(0, 120), qty: Math.max(1, Math.min(9999, Math.floor(Number(it.qty)) || 1)),
+      wt: Number.isFinite(Number(it.wt)) ? Number(it.wt) : '', desc: String(it.desc || '').slice(0, 2000),
+      sec: SECS.includes(it.sec) ? it.sec : 'gear', ...(it.eqId ? { eqId: String(it.eqId).slice(0, 80) } : {}), from: who,
+    };
+    const to = (S.cachedParty?.() || []).find(c => c.id === req.to && c.liveKey && String(c.liveKey).length >= 24);
+    if (!item.name || !to || to.liveKey === key) {
+      // someone this device doesn't know: tell the giver it didn't go (it comes back to them), and you
+      items.set(`n:${id}`, { kind: 'Giving', t: Number(req.t) || Date.now(), html: `<b>${esc(who)}</b> tried to give ${esc(item.name || 'something')} to ${esc(String(req.toName || 'someone').slice(0, 60))}, who isn't in your party list. It went back to them.`, actions: [{ a: 'ok', label: 'OK', cls: 'ok' }], run: async () => { items.delete(`n:${id}`); draw(); } }); // its own id: the request itself goes away below
+      await L.cput(key, `ans/${rid}`, { ok: false, t: Date.now() });
+      await L.cput(key, `ask/${rid}`, null);
+      draw(); return;
+    }
+    if (!await L.cput(to.liveKey, `ans/${rid}`, { ok: true, t: Date.now(), gift: item })) { handing.delete(id); return; } // try again next time
+    await L.cput(key, `ans/${rid}`, { ok: true, t: Date.now() });
+    await L.cput(key, `ask/${rid}`, null);
+  } catch (e) { console.warn('hand over', e); handing.delete(id); }
 }
 function watchCharacters() {
   const chars = (S.cachedParty?.() || []).filter(c => c.liveKey && String(c.liveKey).length >= 24);
