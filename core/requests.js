@@ -73,6 +73,7 @@ function charRequest(ch, key, rid, req) {
   // magic items to take out of the Magic Items app (it does it, the next time it's open): c/<key>/gone/<id>
   const gone = async (cids, why) => L.cput(key, `gone/${rid}`, { cids: cids.map(String).slice(0, 4), why: String(why).slice(0, 120), who, t: Date.now() });
   if (req.kind === 'give') { handOver(ch, key, rid, req, who); return; }
+  if (req.kind === 'treasury') { treasuryReq(ch, key, rid, req, who); return; }
   if (req.kind === 'rift') {
     // a Bag of Holding put inside a Portable Hole (or the like). The player wasn't warned: this one is yours to play out.
     const a = String(req.a || 'a Bag of Holding').slice(0, 60), b = String(req.b || 'another extradimensional space').slice(0, 60);
@@ -143,6 +144,26 @@ async function handOver(ch, key, rid, req, who) {
     await L.cput(key, `ans/${rid}`, { ok: true, t: Date.now() });
     await L.cput(key, `ask/${rid}`, null);
   } catch (e) { console.warn('hand over', e); handing.delete(id); }
+}
+// The party treasury: a player putting coins in, or the treasurer adding, spending or handing some out. Made at
+// once (no need to ask you); only the treasurer can take anything out. Coins handed to a character go to their sheet.
+const treasuring = new Set();
+async function treasuryReq(ch, key, rid, req, who) {
+  const id = `c:${key.slice(0, 8)}:${rid}`;
+  if (treasuring.has(id)) return; treasuring.add(id);
+  try {
+    const TR = await import('./treasury.js');
+    T = T || await S.tables?.();
+    const tok = await pass(), tid = S.currentTable?.()?.id;
+    if (!T?.changeTreasury || !tok || !tid) { treasuring.delete(id); return; } // try again next time
+    const party = S.cachedParty?.() || [];
+    const to = req.op === 'give' ? party.find(c => c.id === req.to && c.liveKey && String(c.liveKey).length >= 24) : null;
+    const r = await TR.change(T, tok, tid, { id: rid, op: String(req.op || ''), coins: req.coins, note: req.note, ch: { id: ch.id, name: who }, to: to ? { id: to.id, name: to.name } : null });
+    // handed to a character: onto their sheet (its own id: the giver may be getting it themselves)
+    if (r.ok && to && !await L.cput(to.liveKey, `ans/${rid}t`, { ok: true, t: Date.now(), coins: TR.coinsOf(req.coins), from: 'the party treasury', note: String(req.note || '').slice(0, 200) })) { treasuring.delete(id); return; } // try again next time (it's only made once)
+    await L.cput(key, `ans/${rid}`, { ok: r.ok, tr: true, why: r.why, t: Date.now() });
+    await L.cput(key, `ask/${rid}`, null);
+  } catch (e) { console.warn('treasury', e); treasuring.delete(id); }
 }
 function watchCharacters() {
   const chars = (S.cachedParty?.() || []).filter(c => c.liveKey && String(c.liveKey).length >= 24);
