@@ -6,6 +6,7 @@
 //   tables/<id>/invites/<code>    { at }                                 the DM's invite links
 //   users/<uid>/tables/<id>       { role: 'dm'|'player', name, at }      each person's own list of tables
 //   tables/<id>/lore/treasury     the party treasury (treasury.js): players read it, the DM's apps change it
+//   tables/<id>/lore/stronghold   the stronghold record sheet (stronghold.js), the same way
 //   tables/<id>/newsheets/<uid>/<charId>  { json, name, t }   a character a player made, waiting for the DM's app to
 //                                 save it in the DM's Drive (the DM owns it, and it's shared back to the player)
 // Anyone can create a table and is its DM. A player asks to join with an invite link and waits for the DM to
@@ -225,6 +226,18 @@ export async function changeTreasury(token, id, fn) {
   const c = await db(token);
   const r = await c.D.runTransaction(c.ref(c.db, `tables/${id}/lore/treasury`), cur => fn(cur ?? null));
   return r.committed ? r.snapshot.val() : null;
+}
+// Any part of the table's lore branch that only the DM's apps change (the treasury, the stronghold record sheet)
+export async function changeLorePart(token, id, part, fn) {
+  if (!/^(treasury|stronghold)$/.test(part)) throw new Error('not a part of the table');
+  const c = await db(token);
+  const r = await c.D.runTransaction(c.ref(c.db, `tables/${id}/lore/${part}`), cur => fn(cur ?? null));
+  return r.committed ? r.snapshot.val() : null;
+}
+export function watchLorePart(token, id, part, cb) {
+  let stop = null, stopped = false;
+  db(token).then(c => { if (!stopped) stop = c.onValue(c.ref(c.db, `tables/${id}/lore/${part}`), s => cb(s.val()), () => cb(null)); }).catch(() => cb(null));
+  return () => { stopped = true; stop?.(); };
 }
 export function watchTreasury(token, id, cb) {
   let stop = null, stopped = false;

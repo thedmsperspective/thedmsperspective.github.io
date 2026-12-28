@@ -74,6 +74,7 @@ function charRequest(ch, key, rid, req) {
   const gone = async (cids, why) => L.cput(key, `gone/${rid}`, { cids: cids.map(String).slice(0, 4), why: String(why).slice(0, 120), who, t: Date.now() });
   if (req.kind === 'give') { handOver(ch, key, rid, req, who); return; }
   if (req.kind === 'treasury') { treasuryReq(ch, key, rid, req, who); return; }
+  if (req.kind === 'stronghold') { strongholdReq(ch, key, rid, req, who); return; }
   if (req.kind === 'rift') {
     // a Bag of Holding put inside a Portable Hole (or the like). The player wasn't warned: this one is yours to play out.
     const a = String(req.a || 'a Bag of Holding').slice(0, 60), b = String(req.b || 'another extradimensional space').slice(0, 60);
@@ -166,6 +167,20 @@ async function treasuryReq(ch, key, rid, req, who) {
     await L.cput(key, `ans/${rid}`, { ok: r.ok, tr: true, why: r.why, t: Date.now() });
     await L.cput(key, `ask/${rid}`, null);
   } catch (e) { console.warn('treasury', e); treasuring.delete(id); }
+}
+// The stronghold's Lord changing its record sheet: made at once (only the Lord can; you choose who that is)
+async function strongholdReq(ch, key, rid, req, who) {
+  const id = `c:${key.slice(0, 8)}:${rid}`;
+  if (treasuring.has(id)) return; treasuring.add(id);
+  try {
+    const SH = await import('./stronghold.js');
+    T = T || await S.tables?.();
+    const tok = await pass(), tid = S.currentTable?.()?.id;
+    if (!T?.changeLorePart || !tok || !tid) { treasuring.delete(id); return; }
+    const r = await SH.change(T, tok, tid, { id: rid, set: req.set || {}, ch: { id: ch.id, name: who } });
+    await L.cput(key, `ans/${rid}`, { ok: r.ok, sh: true, why: r.why, t: Date.now() });
+    await L.cput(key, `ask/${rid}`, null);
+  } catch (e) { console.warn('stronghold', e); treasuring.delete(id); }
 }
 function watchCharacters() {
   const chars = (S.cachedParty?.() || []).filter(c => c.liveKey && String(c.liveKey).length >= 24);
