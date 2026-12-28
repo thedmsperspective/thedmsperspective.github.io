@@ -157,10 +157,12 @@ async function treasuryReq(ch, key, rid, req, who) {
     const tok = await pass(), tid = S.currentTable?.()?.id;
     if (!T?.changeTreasury || !tok || !tid) { treasuring.delete(id); return; } // try again next time
     const party = S.cachedParty?.() || [];
-    const to = req.op === 'give' ? party.find(c => c.id === req.to && c.liveKey && String(c.liveKey).length >= 24) : null;
-    const r = await TR.change(T, tok, tid, { id: rid, op: String(req.op || ''), coins: req.coins, note: req.note, ch: { id: ch.id, name: who }, to: to ? { id: to.id, name: to.name } : null });
+    const to = req.op === 'give' || req.op === 'take' ? party.find(c => c.id === req.to && c.liveKey && String(c.liveKey).length >= 24) : null;
+    const r = await TR.change(T, tok, tid, { id: rid, op: String(req.op || ''), coins: req.coins, note: req.note, ch: { id: ch.id, name: who }, to: to ? { id: to.id, name: to.name } : null,
+      place: req.place, item: req.item, itemId: req.itemId, qty: req.qty, toPlace: req.toPlace, name: req.name });
     // handed to a character: onto their sheet (its own id: the giver may be getting it themselves)
-    if (r.ok && to && !await L.cput(to.liveKey, `ans/${rid}t`, { ok: true, t: Date.now(), coins: TR.coinsOf(req.coins), from: 'the party treasury', note: String(req.note || '').slice(0, 200) })) { treasuring.delete(id); return; } // try again next time (it's only made once)
+    const got = r.ok && to ? (req.op === 'take' ? { gift: { ...r.tr.log[rid].item, from: `the party stash (${r.tr.log[rid].place})` } } : { coins: TR.coinsOf(req.coins), from: 'the party treasury', note: String(req.note || '').slice(0, 200) }) : null;
+    if (got && !await L.cput(to.liveKey, `ans/${rid}t`, { ok: true, t: Date.now(), ...got })) { treasuring.delete(id); return; } // try again next time (it's only made once)
     await L.cput(key, `ans/${rid}`, { ok: r.ok, tr: true, why: r.why, t: Date.now() });
     await L.cput(key, `ask/${rid}`, null);
   } catch (e) { console.warn('treasury', e); treasuring.delete(id); }
