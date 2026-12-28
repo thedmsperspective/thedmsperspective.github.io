@@ -29,7 +29,9 @@ const safeId = x => String(x || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
 export function itemOf(it, by = '') {
   const wt = Number(it?.wt);
   return { name: String(it?.name || '').slice(0, 120), qty: Math.max(1, Math.min(9999, Math.floor(Number(it?.qty)) || 1)), wt: Number.isFinite(wt) && it?.wt !== '' ? wt : '',
-    desc: String(it?.desc || '').slice(0, 2000), sec: SECS.includes(it?.sec) ? it.sec : 'gear', ...(it?.eqId ? { eqId: String(it.eqId).slice(0, 80) } : {}), by: String(by || it?.by || '').slice(0, 60) };
+    desc: String(it?.desc || '').slice(0, 2000), sec: SECS.includes(it?.sec) ? it.sec : 'gear', ...(it?.eqId ? { eqId: String(it.eqId).slice(0, 80) } : {}), by: String(by || it?.by || '').slice(0, 60),
+    // what it's worth as the party knows it (the DM's appraisal, or a player's guess), and the loot it came from (only the DM's apps know its real value)
+    ...(it?.appr ? { appr: String(it.appr).slice(0, 40) } : {}), ...(it?.val ? { val: String(it.val).slice(0, 40) } : {}), ...(it?.lootId ? { lootId: String(it.lootId).slice(0, 60) } : {}) };
 }
 /** The places, in the order they were made, each with its items */
 export function placeList(tr) {
@@ -74,7 +76,7 @@ export function apply(cur, { id, op, coins, note = '', ch = null, dm = false, to
         const it = itemOf(item, who);
         if (!it.name) return { next: null, why: 'the item has no name' };
         // the same thing again joins its stack
-        const same = Object.entries(P.items || {}).find(([, x]) => String(x.name).toLowerCase() === it.name.toLowerCase() && (x.desc || '') === it.desc && (x.sec || '') === it.sec);
+        const same = Object.entries(P.items || {}).find(([, x]) => String(x.name).toLowerCase() === it.name.toLowerCase() && (x.desc || '') === it.desc && (x.sec || '') === it.sec && (x.appr || '') === (it.appr || ''));
         P.items = P.items || {};
         if (same) P.items[same[0]].qty = Math.min(9999, (Number(same[1].qty) || 1) + it.qty); else P.items[safeId(itemId) || `i${id}`] = { ...it, t };
         entry = { place: P.name, item: it };
