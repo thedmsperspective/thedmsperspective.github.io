@@ -70,7 +70,12 @@ export function apply(cur, { id, op, coins, note = '', ch = null, dm = false, to
       // one item (place + itemId), or every item from one find of loot (lootId), wherever it is
       const v = String(item?.appr ?? '').trim().slice(0, 40), hits = [];
       for (const [qid, Q] of Object.entries(tr.places)) for (const [iid, x] of Object.entries(Q.items || {}))
-        if (item?.lootId ? x.lootId === item.lootId : qid === pid && iid === safeId(itemId)) { if (v) x.appr = v; else delete x.appr; hits.push(x); }
+        if (item?.lootId ? x.lootId === item.lootId : qid === pid && iid === safeId(itemId)) {
+          if (v) x.appr = v; else delete x.appr;
+          // an item stashed before items remembered their loot: the DM's app links it (only the loot id, never a value)
+          if (!item?.lootId && item?.linkLoot) x.lootId = String(item.linkLoot).slice(0, 60);
+          hits.push(x);
+        }
       if (!hits.length) return { next: null, why: item?.lootId ? 'nothing from that loot is in the stash' : "that item isn't there any more" };
       entry = { place: P?.name || '', item: { ...itemOf(hits[0]), qty: Number(hits[0].qty) || 1 }, appr: v };
     } else if (op === 'place') {
