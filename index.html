@@ -125,6 +125,10 @@ footer { text-align: center; color: var(--ash); font-size: 14px; padding: 0 16px
 .tab .x { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; font-size: 18px; color: var(--ash); }
 .tab .x:hover { background: rgba(236, 228, 212, .1); color: var(--bone); }
 .tab.home { padding-right: 10px; }
+/* drag a tab to move it, like Chrome (hold it a moment first on a touch screen) */
+.tab:not(.home) { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.tab.dragging { position: relative; z-index: 2; cursor: grabbing; color: var(--bone); background: #2a231d; border-color: var(--ember);
+  box-shadow: 0 6px 18px rgba(0,0,0,.55); transition: none; }
 body.tabbed { padding-top: calc(env(safe-area-inset-top, 0px) + 53px); }
 #frames { position: fixed; left: 0; right: 0; bottom: 0; top: calc(env(safe-area-inset-top, 0px) + 53px); z-index: 40; background: var(--abyss); }
 #frames iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: var(--abyss); }
@@ -288,12 +292,69 @@ function closeTab(id) {
   frames[id]?.remove(); delete frames[id];
   showTab(tabState.active === id ? '' : tabState.active);
 }
+// ---------- moving tabs: drag one along the bar (mouse: just drag; touch: hold it a moment, then drag). Home stays first.
+let drag = null, justDragged = false;
+const appTabs = nav => [...nav.querySelectorAll('.tab[data-tab]:not(.home)')];
+function dragBegin() {
+  if (!drag || drag.on) return;
+  drag.on = true; drag.t.classList.add('dragging');
+  try { drag.t.setPointerCapture(drag.pid); } catch { /* */ }
+  try { navigator.vibrate?.(12); } catch { /* */ }
+}
+function dragEnd() {
+  if (!drag) return;
+  clearTimeout(drag.timer);
+  const d = drag; drag = null;
+  if (!d.on) return;
+  d.t.classList.remove('dragging'); d.t.style.transform = '';
+  justDragged = true; setTimeout(() => { justDragged = false; }, 0);
+  const order = appTabs(document.getElementById('tabs')).map(t => t.dataset.tab);
+  if (order.join() !== tabState.open.join()) { tabState.open = order; saveTabs(); }
+  drawTabs();
+}
+const tabsNav = document.getElementById('tabs');
+tabsNav.addEventListener('pointerdown', e => {
+  if (e.button > 0 || e.target.closest('[data-close]')) return;
+  const t = e.target.closest('.tab[data-tab]:not(.home)'); if (!t) return;
+  drag = { t, pid: e.pointerId, x0: e.clientX, y0: e.clientY, px: e.clientX, on: false, mouse: e.pointerType === 'mouse', timer: 0 };
+  if (!drag.mouse) drag.timer = setTimeout(dragBegin, 350);
+});
+tabsNav.addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.pid) return;
+  const dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
+  if (!drag.on) {
+    if (drag.mouse && Math.abs(dx) > 6) { dragBegin(); drag.px = drag.x0; }
+    else if (!drag.mouse && Math.hypot(dx, dy) > 10) { clearTimeout(drag.timer); drag = null; } // they're scrolling the bar
+    if (!drag?.on) return;
+  }
+  const t = drag.t, gap = 4;
+  let off = e.clientX - drag.px;
+  const next = t.nextElementSibling, prev = t.previousElementSibling;
+  // swap with a neighbour once this tab's middle passes the neighbour's middle
+  const w = t.offsetWidth;
+  if (off > 0 && next?.matches('.tab[data-tab]') && off > (w + next.offsetWidth) / 2 + gap) { t.parentNode.insertBefore(next, t); drag.px += next.offsetWidth + gap; }
+  else if (off < 0 && prev?.matches('.tab[data-tab]:not(.home)') && -off > (w + prev.offsetWidth) / 2 + gap) { t.parentNode.insertBefore(prev, t.nextSibling); drag.px -= prev.offsetWidth + gap; } // (move the neighbour, not this tab: moving it would drop the drag)
+  t.style.transform = `translateX(${e.clientX - drag.px}px)`;
+});
+tabsNav.addEventListener('pointerup', dragEnd);
+tabsNav.addEventListener('pointercancel', dragEnd);
+tabsNav.addEventListener('lostpointercapture', () => { if (drag?.on) dragEnd(); });
+// while dragging on a touch screen, the bar doesn't scroll and no press-and-hold menu opens
+tabsNav.addEventListener('touchmove', e => { if (drag?.on) e.preventDefault(); }, { passive: false });
+tabsNav.addEventListener('contextmenu', e => { if (drag) e.preventDefault(); });
 document.getElementById('tabs').addEventListener('click', e => {
+  if (justDragged) { e.stopPropagation(); return; }
   const x = e.target.closest('[data-close]'); if (x) { e.stopPropagation(); closeTab(x.dataset.close); return; }
   if (e.target.closest('[data-bug]')) return;
   const t = e.target.closest('[data-tab]'); if (t) showTab(t.dataset.tab);
 });
 document.getElementById('tabs').addEventListener('keydown', e => {
+  if (e.ctrlKey && e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    const id = e.target.closest('.tab[data-tab]:not(.home)')?.dataset.tab, i = tabState.open.indexOf(id), j = i + (e.key === 'ArrowLeft' ? -1 : 1);
+    if (i < 0 || j < 0 || j >= tabState.open.length) return;
+    e.preventDefault(); [tabState.open[i], tabState.open[j]] = [tabState.open[j], tabState.open[i]]; saveTabs(); drawTabs();
+    document.querySelector(`#tabs [data-tab="${id}"]`)?.focus(); return;
+  }
   if (e.key !== 'Enter' && e.key !== ' ') return;
   const x = e.target.closest('[data-close]'); if (x) { e.preventDefault(); closeTab(x.dataset.close); return; }
   const t = e.target.closest('[data-tab]'); if (t) { e.preventDefault(); showTab(t.dataset.tab); }
