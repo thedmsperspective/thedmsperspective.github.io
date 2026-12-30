@@ -149,6 +149,11 @@ async function handOver(ch, key, rid, req, who) {
 // The party treasury: a player putting coins in, or the treasurer adding, spending or handing some out. Made at
 // once (no need to ask you); only the treasurer can take anything out. Coins handed to a character go to their sheet.
 const treasuring = new Set();
+// Which campaign's treasury or stronghold: the asking character's own campaign (from your party list), else the one their sheet says
+function campOf(req, ch, party) {
+  const c = party.find(x => x.id === ch.id)?.campaignId || req.camp || '';
+  return /^[\w-]{1,80}$/.test(c) ? c : '';
+}
 async function treasuryReq(ch, key, rid, req, who) {
   const id = `c:${key.slice(0, 8)}:${rid}`;
   if (treasuring.has(id)) return; treasuring.add(id);
@@ -158,9 +163,11 @@ async function treasuryReq(ch, key, rid, req, who) {
     const tok = await pass(), tid = S.currentTable?.()?.id;
     if (!T?.changeTreasury || !tok || !tid) { treasuring.delete(id); return; } // try again next time
     const party = S.cachedParty?.() || [];
+    const cid = campOf(req, ch, party);
+    if (!cid) { treasuring.delete(id); return; } // their campaign isn't known on this device yet: try again next time
     const to = req.op === 'give' || req.op === 'take' ? party.find(c => c.id === req.to && c.liveKey && String(c.liveKey).length >= 24) : null;
     const r = await TR.change(T, tok, tid, { id: rid, op: String(req.op || ''), coins: req.coins, note: req.note, ch: { id: ch.id, name: who }, to: to ? { id: to.id, name: to.name } : null,
-      place: req.place, item: req.item, itemId: req.itemId, qty: req.qty, toPlace: req.toPlace, name: req.name });
+      place: req.place, item: req.item, itemId: req.itemId, qty: req.qty, toPlace: req.toPlace, name: req.name }, cid);
     // handed to a character: onto their sheet (its own id: the giver may be getting it themselves)
     const got = r.ok && to ? (req.op === 'take' ? { gift: { ...r.tr.log[rid].item, from: `the party stash (${r.tr.log[rid].place})` } } : { coins: TR.coinsOf(req.coins), from: 'the party treasury', note: String(req.note || '').slice(0, 200) }) : null;
     if (got && !await L.cput(to.liveKey, `ans/${rid}t`, { ok: true, t: Date.now(), ...got })) { treasuring.delete(id); return; } // try again next time (it's only made once)
@@ -176,8 +183,9 @@ async function strongholdReq(ch, key, rid, req, who) {
     const SH = await import('./stronghold.js');
     T = T || await S.tables?.();
     const tok = await pass(), tid = S.currentTable?.()?.id;
-    if (!T?.changeLorePart || !tok || !tid) { treasuring.delete(id); return; }
-    const r = await SH.change(T, tok, tid, { id: rid, set: req.set || {}, ch: { id: ch.id, name: who } });
+    const cid = campOf(req, ch, S.cachedParty?.() || []);
+    if (!T?.changeLorePart || !tok || !tid || !cid) { treasuring.delete(id); return; }
+    const r = await SH.change(T, tok, tid, { id: rid, set: req.set || {}, ch: { id: ch.id, name: who } }, cid);
     await L.cput(key, `ans/${rid}`, { ok: r.ok, sh: true, why: r.why, t: Date.now() });
     await L.cput(key, `ask/${rid}`, null);
   } catch (e) { console.warn('stronghold', e); treasuring.delete(id); }

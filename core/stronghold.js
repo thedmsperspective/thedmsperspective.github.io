@@ -44,9 +44,9 @@ export function apply(cur, { id, set, ch = null, dm = false, t = Date.now() }) {
 }
 
 /** Make a change on the table (DM's apps only). T is the core tables module. Returns { ok, why, sh }. */
-export async function change(T, token, tableId, req) {
+export async function change(T, token, tableId, req, cid = '') {
   let why = '';
-  const after = await T.changeLorePart(token, tableId, 'stronghold', cur => { const r = apply(cur, req); why = r.why; return r.next || cur; });
+  const after = await T.changeLorePart(token, tableId, 'stronghold', cur => { const r = apply(cur, req); why = r.why; return r.next || cur; }, cid);
   const ok = !!after?.seen?.[req.id];
   return { ok, why: ok ? '' : why || "it couldn't be saved", sh: after };
 }

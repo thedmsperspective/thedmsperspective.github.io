@@ -221,28 +221,38 @@ export function watchShopRequests(token, id, cb) {
 /** Lore: the DM publishes what's revealed; players watch it. tables/<id>/lore = { meta: { name, sections }, e: { id: entry } } */
 export async function setLore(token, id, v) { const c = await db(token); await c.set(c.ref(c.db, `tables/${id}/lore`), v ?? null); }
 export async function updateLore(token, id, patch) { const c = await db(token); await c.D.update(c.ref(c.db, `tables/${id}/lore`), patch); }
-// The party treasury, kept with the table's lore (every player reads it; only the DM's apps change it). See treasury.js.
-export async function changeTreasury(token, id, fn) {
-  const c = await db(token);
-  const r = await c.D.runTransaction(c.ref(c.db, `tables/${id}/lore/treasury`), cur => fn(cur ?? null));
-  return r.committed ? r.snapshot.val() : null;
-}
-// Any part of the table's lore branch that only the DM's apps change (the treasury, the stronghold record sheet)
-export async function changeLorePart(token, id, part, fn) {
+// The party treasury and the stronghold record sheet: each campaign has its own, kept with the table's lore
+// (every player reads it; only the DM's apps change it): tables/<id>/lore/camp/<campaign>/<part>. See treasury.js.
+// With no campaign: the one from before campaigns had their own (only read to move it to its campaign).
+const partPath = (id, part, cid) => {
   if (!/^(treasury|stronghold)$/.test(part)) throw new Error('not a part of the table');
-  const c = await db(token);
-  const r = await c.D.runTransaction(c.ref(c.db, `tables/${id}/lore/${part}`), cur => fn(cur ?? null));
+  if (cid && !/^[\w-]{1,80}$/.test(cid)) throw new Error('not a campaign');
+  return cid ? `tables/${id}/lore/camp/${cid}/${part}` : `tables/${id}/lore/${part}`;
+};
+export async function changeLorePart(token, id, part, fn, cid = '') {
+  const c = await db(token), path = partPath(id, part, cid);
+  const r = await c.D.runTransaction(c.ref(c.db, path), cur => fn(cur ?? null));
   return r.committed ? r.snapshot.val() : null;
 }
-export function watchLorePart(token, id, part, cb) {
+export function watchLorePart(token, id, part, cb, cid = '') {
   let stop = null, stopped = false;
-  db(token).then(c => { if (!stopped) stop = c.onValue(c.ref(c.db, `tables/${id}/lore/${part}`), s => cb(s.val()), () => cb(null)); }).catch(() => cb(null));
+  db(token).then(c => { if (!stopped) stop = c.onValue(c.ref(c.db, partPath(id, part, cid)), s => cb(s.val()), () => cb(null)); }).catch(() => cb(null));
   return () => { stopped = true; stop?.(); };
 }
-export function watchTreasury(token, id, cb) {
-  let stop = null, stopped = false;
-  db(token).then(c => { if (!stopped) stop = c.onValue(c.ref(c.db, `tables/${id}/lore/treasury`), s => cb(s.val()), () => cb(null)); }).catch(() => cb(null));
-  return () => { stopped = true; stop?.(); };
+export const changeTreasury = (token, id, fn, cid = '') => changeLorePart(token, id, 'treasury', fn, cid);
+export const watchTreasury = (token, id, cb, cid = '') => watchLorePart(token, id, 'treasury', cb, cid);
+/** DM: move the treasury and stronghold from before campaigns had their own into the campaign they belong to.
+ * whose(part, value) gives that campaign's id (or '' if it can't tell yet). Safe to run on every device, any number of times. */
+export async function moveOldParts(token, id, whose) {
+  const c = await db(token);
+  for (const part of ['treasury', 'stronghold']) {
+    const old = (await c.D.get(c.ref(c.db, `tables/${id}/lore/${part}`))).val();
+    if (!old) continue;
+    const cid = whose(part, old);
+    if (!cid || !/^[\w-]{1,80}$/.test(cid)) continue;
+    const r = await c.D.runTransaction(c.ref(c.db, `tables/${id}/lore/camp/${cid}/${part}`), cur => cur ?? old);
+    if (r.committed) await c.set(c.ref(c.db, `tables/${id}/lore/${part}`), null);
+  }
 }
 export function watchLore(token, id, cb) {
   let stop = null, stopped = false;

@@ -161,12 +161,24 @@ export function logText(x) {
  * Make a change on the table (DM's apps only: players ask instead). T is the core tables module.
  * Returns { ok, why, tr }.
  */
-export async function change(T, token, tableId, req) {
+export async function change(T, token, tableId, req, cid = '') {
   let why = '';
   const after = await T.changeTreasury(token, tableId, cur => {
     const r = apply(cur, req); why = r.why;
     return r.next || cur; // unchanged: Firebase tries again with the real value if it only had a guess
-  });
+  }, cid);
   const ok = !!after?.log?.[req.id];
   return { ok, why: ok ? '' : why || "it couldn't be saved", tr: after };
+}
+
+/** For tables.moveOldParts: the campaign a treasury or stronghold from before campaigns had their own belongs to —
+ * the campaign of its treasurer (or Lord), else of the characters in its history. party: every character, with campaignId. */
+export function oldOwner(party) {
+  const camp = id => party.find(c => c.id === id)?.campaignId || '';
+  return (part, v) => {
+    const first = part === 'stronghold' ? camp(v?.lordId) : camp(v?.treasurer);
+    if (first) return first;
+    const seen = Object.values(v?.log || {}).map(e => camp(e?.ch?.id)).filter(Boolean);
+    return seen.length && seen.every(x => x === seen[0]) ? seen[0] : '';
+  };
 }
