@@ -15,14 +15,15 @@
 //   take   the treasurer takes an item (or some of it) out and hands it to a character
 //   move   the treasurer moves an item to another place;  discard  takes it off the list (sold, lost, used up)
 //   place  the treasurer adds or renames a place;  unplace  removes an empty one
+//   appraise  the DM sets the value the party sees for an item (or for everything from one find of loot)
 // The DM can do any of these, set the coins outright (fix) and choose the treasurer.
 // Each change has its own id, so it's made once however many of the DM's apps see it.
 
 export const COINS = ['cp', 'sp', 'ep', 'gp', 'pp'];
 export const COIN_NAMES = { cp: 'Copper', sp: 'Silver', ep: 'Electrum', gp: 'Gold', pp: 'Platinum' };
 const CP = { cp: 1, sp: 10, ep: 50, gp: 100, pp: 1000 };
-export const OPS = ['in', 'add', 'spend', 'give', 'fix', 'treasurer', 'store', 'take', 'move', 'discard', 'place', 'unplace'];
-const ITEM_OPS = ['store', 'take', 'move', 'discard', 'place', 'unplace'];
+export const OPS = ['in', 'add', 'spend', 'give', 'fix', 'treasurer', 'store', 'take', 'move', 'discard', 'place', 'unplace', 'appraise'];
+const ITEM_OPS = ['store', 'take', 'move', 'discard', 'place', 'unplace', 'appraise'];
 const SECS = ['armor', 'weapons', 'treasure', 'gear', 'consumables'];
 const safeId = x => String(x || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
 /** An item as the stash keeps it */
@@ -31,7 +32,8 @@ export function itemOf(it, by = '') {
   return { name: String(it?.name || '').slice(0, 120), qty: Math.max(1, Math.min(9999, Math.floor(Number(it?.qty)) || 1)), wt: Number.isFinite(wt) && it?.wt !== '' ? wt : '',
     desc: String(it?.desc || '').slice(0, 2000), sec: SECS.includes(it?.sec) ? it.sec : 'gear', ...(it?.eqId ? { eqId: String(it.eqId).slice(0, 80) } : {}), by: String(by || it?.by || '').slice(0, 60),
     // what it's worth as the party knows it (the DM's appraisal, or a player's guess), and the loot it came from (only the DM's apps know its real value)
-    ...(it?.appr ? { appr: String(it.appr).slice(0, 40) } : {}), ...(it?.val ? { val: String(it.val).slice(0, 40) } : {}), ...(it?.lootId ? { lootId: String(it.lootId).slice(0, 60) } : {}) };
+    ...(it?.appr ? { appr: String(it.appr).slice(0, 40) } : {}), ...(it?.val ? { val: String(it.val).slice(0, 40) } : {}), ...(it?.lootId ? { lootId: String(it.lootId).slice(0, 60) } : {}),
+    ...(it?.ref ? { ref: String(it.ref).slice(0, 80) } : {}) };
 }
 /** The places, in the order they were made, each with its items */
 export function placeList(tr) {
@@ -63,7 +65,15 @@ export function apply(cur, { id, op, coins, note = '', ch = null, dm = false, to
   } else if (ITEM_OPS.includes(op)) {
     const boss = dm || (!!tr.treasurer && tr.treasurer === ch?.id), pid = safeId(place), P = tr.places[pid];
     if (op !== 'store' && !boss) return { next: null, why: "only the party's treasurer can do that" };
-    if (op === 'place') {
+    if (op === 'appraise' && !dm) return { next: null, why: 'only the DM sets what things are worth' };
+    if (op === 'appraise') {
+      // one item (place + itemId), or every item from one find of loot (lootId), wherever it is
+      const v = String(item?.appr ?? '').trim().slice(0, 40), hits = [];
+      for (const [qid, Q] of Object.entries(tr.places)) for (const [iid, x] of Object.entries(Q.items || {}))
+        if (item?.lootId ? x.lootId === item.lootId : qid === pid && iid === safeId(itemId)) { if (v) x.appr = v; else delete x.appr; hits.push(x); }
+      if (!hits.length) return { next: null, why: item?.lootId ? 'nothing from that loot is in the stash' : "that item isn't there any more" };
+      entry = { place: P?.name || '', item: { ...itemOf(hits[0]), qty: Number(hits[0].qty) || 1 }, appr: v };
+    } else if (op === 'place') {
       const nm = String(name || '').trim().slice(0, 60); if (!nm || !pid) return { next: null, why: 'the place needs a name' };
       tr.places[pid] = { ...(P || { t, items: {} }), name: nm };
       entry = { place: nm, was: P?.name || '' };
@@ -78,7 +88,7 @@ export function apply(cur, { id, op, coins, note = '', ch = null, dm = false, to
         // the same thing again joins its stack
         const same = Object.entries(P.items || {}).find(([, x]) => String(x.name).toLowerCase() === it.name.toLowerCase() && (x.desc || '') === it.desc && (x.sec || '') === it.sec && (x.appr || '') === (it.appr || ''));
         P.items = P.items || {};
-        if (same) P.items[same[0]].qty = Math.min(9999, (Number(same[1].qty) || 1) + it.qty); else P.items[safeId(itemId) || `i${id}`] = { ...it, t };
+        if (same) P.items[same[0]].qty = Math.min(9999, (Number(same[1].qty) || 1) + it.qty); else P.items[safeId(itemId) || `i${id}`] = { ...it, ref: it.ref || it.lootId || `r${id}`, t };
         entry = { place: P.name, item: it };
       } else {
         const iid = safeId(itemId), x = P.items?.[iid];
@@ -88,11 +98,11 @@ export function apply(cur, { id, op, coins, note = '', ch = null, dm = false, to
         const Q = op === 'move' ? tr.places[safeId(toPlace)] : null;
         if (op === 'move' && (!Q || safeId(toPlace) === pid)) return { next: null, why: 'pick another place to move it to' };
         if (n >= (Number(x.qty) || 1)) delete P.items[iid]; else P.items[iid] = { ...x, qty: (Number(x.qty) || 1) - n };
-        const moved = { ...itemOf(x), qty: n };
+        const moved = { ...itemOf(x), qty: n, ...(x.ref ? { ref: x.ref } : {}) };
         if (Q) {
           Q.items = Q.items || {};
           const same = Object.entries(Q.items).find(([, y]) => String(y.name).toLowerCase() === moved.name.toLowerCase() && (y.desc || '') === moved.desc);
-          if (same) Q.items[same[0]].qty = Math.min(9999, (Number(same[1].qty) || 1) + n); else Q.items[`i${id}`] = { ...moved, by: x.by || '', t };
+          if (same) Q.items[same[0]].qty = Math.min(9999, (Number(same[1].qty) || 1) + n); else Q.items[Q.items[iid] ? `i${id}` : iid] = { ...moved, by: x.by || '', t };
         }
         entry = { place: P.name, item: moved, ...(Q ? { toPlace: Q.name } : {}) };
       }
@@ -137,6 +147,7 @@ export function logText(x) {
     case 'discard': return `${x.who} took ${itemText(x.item)} off ${x.place}'s list`;
     case 'place': return x.was ? `${x.who} renamed ${x.was} to ${x.place}` : `${x.who} added a place: ${x.place}`;
     case 'unplace': return `${x.who} removed ${x.place}`;
+    case 'appraise': return x.appr ? `${x.who} said ${itemText(x.item)} is worth ${x.appr}` : `${x.who} took the value off ${itemText(x.item)}`;
     default: return `${x.who} changed the treasury`;
   }
 }
